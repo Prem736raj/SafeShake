@@ -10,9 +10,9 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import android.telephony.SmsManager
-import android.telephony.SubscriptionManager
 import androidx.core.content.ContextCompat
 import com.premraj.safeshake.data.TrustedContact
+import com.premraj.safeshake.core.attemptSafetyAction
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -22,34 +22,50 @@ import java.util.UUID
 import kotlin.coroutines.resume
 
 class EmergencyAlertDispatcher(private val context: Context) {
-    suspend fun sendSmsAlerts(contacts: List<TrustedContact>, message: String): AlertDeliveryResult {
-        if (contacts.isEmpty()) return AlertDeliveryResult(problem = "No trusted contacts saved. Add contacts before arming.")
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
-            return AlertDeliveryResult(problem = "SMS permission missing. Open Settings to enable it or use Call.")
+    private data class Attempt(val outcome: SmsOutcome, val reason: String? = null)
+    suspend fun sendSmsAlerts(
+        contacts: List<TrustedContact>,
+        message: String,
+        onSubmitted: (Boolean) -> Unit = {},
+    ): AlertDeliveryResult {
+        fun blocked(problem: String?): AlertDeliveryResult {
+            onSubmitted(false)
+            return AlertDeliveryResult(problem = problem)
         }
-        if (!context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY_MESSAGING)) {
-            return AlertDeliveryResult(problem = "This device cannot send SMS. Use another alert route.")
-        }
-        val subscription = SubscriptionManager.getDefaultSmsSubscriptionId()
-        if (subscription < 0 || subscription == SubscriptionManager.DEFAULT_SUBSCRIPTION_ID) {
-            return AlertDeliveryResult(problem = "No default SMS SIM selected. Select an SMS SIM in phone settings before arming.")
-        }
+        if (contacts.isEmpty()) return blocked("No trusted contacts saved. Add contacts before arming.")
+        val validContacts = contacts.filter { it.phoneValid }
+        if (validContacts.isEmpty()) return blocked("Saved contact numbers are invalid. Correct them before arming or use your phone dialer.")
+        val readiness = SmsReadiness.read(context)
+        val subscription = readiness.subscriptionId ?: return blocked(readiness.problem)
         @Suppress("DEPRECATION")
-        val manager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            context.getSystemService(SmsManager::class.java).createForSubscriptionId(subscription)
-        } else SmsManager.getSmsManagerForSubscriptionId(subscription)
+        val manager = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                context.getSystemService(SmsManager::class.java)?.createForSubscriptionId(subscription)
+            } else SmsManager.getSmsManagerForSubscriptionId(subscription)
+        } catch (_: RuntimeException) { null }
+            ?: return blocked("SMS service unavailable. Check your default SIM and phone settings.")
+        val submissions = SmsSubmissions(validContacts.size, onSubmitted)
         val outcomes = coroutineScope {
-            contacts.map { contact -> async { sendOne(manager, contact.phone, message) } }.awaitAll()
+            validContacts.mapIndexed { index, contact -> async {
+                try {
+                    attemptSafetyAction {
+                        sendOne(manager, contact.phone, message) { submissions.record(index, true) }
+                    } ?: Attempt(SmsOutcome.FAILED, "SMS request could not complete.")
+                } finally {
+                    submissions.record(index, false)
+                }
+            } }.awaitAll()
         }
         return AlertDeliveryResult(
-            sentCount = outcomes.count { it == SmsOutcome.SENT },
-            failedCount = outcomes.count { it == SmsOutcome.FAILED },
-            unknownCount = outcomes.count { it == SmsOutcome.UNKNOWN },
+            sentCount = outcomes.count { it.outcome == SmsOutcome.SENT },
+            failedCount = outcomes.count { it.outcome == SmsOutcome.FAILED } + contacts.size - validContacts.size,
+            unknownCount = outcomes.count { it.outcome == SmsOutcome.UNKNOWN },
+            failureReasons = outcomes.mapNotNull { it.reason }.distinct(),
         )
     }
 
     // Sent callbacks confirm submission by the phone, not receipt by the contact.
-    private suspend fun sendOne(manager: SmsManager, phone: String, message: String): SmsOutcome {
+    private suspend fun sendOne(manager: SmsManager, phone: String, message: String, submitted: () -> Unit): Attempt {
         val parts = manager.divideMessage(message)
         val action = "${context.packageName}.SMS_SENT.${UUID.randomUUID()}"
         val pending = ArrayList<PendingIntent>()
@@ -57,14 +73,16 @@ class EmergencyAlertDispatcher(private val context: Context) {
         return try {
             withTimeoutOrNull(20_000L) {
                 suspendCancellableCoroutine { continuation ->
-                    val received = mutableMapOf<Int, Boolean>()
+                    val received = mutableMapOf<Int, Int>()
                     receiver = object : BroadcastReceiver() {
                         override fun onReceive(context: Context, intent: Intent) {
                             val index = intent.getIntExtra("part", -1)
                             if (index !in parts.indices) return
-                            received[index] = resultCode == Activity.RESULT_OK
+                            received[index] = resultCode
                             if (received.size == parts.size && continuation.isActive) {
-                                continuation.resume(if (received.values.all { it }) SmsOutcome.SENT else SmsOutcome.FAILED)
+                                val failure = received.values.firstOrNull { it != Activity.RESULT_OK }
+                                continuation.resume(if (failure == null) Attempt(SmsOutcome.SENT)
+                                    else Attempt(SmsOutcome.FAILED, SmsFailure.description(failure)))
                             }
                         }
                     }
@@ -78,19 +96,21 @@ class EmergencyAlertDispatcher(private val context: Context) {
                     }
                     try {
                         if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
-                            if (continuation.isActive) continuation.resume(SmsOutcome.FAILED)
+                            if (continuation.isActive) continuation.resume(Attempt(SmsOutcome.FAILED, "SMS permission or phone policy blocked the request."))
                         } else {
-                            manager.sendMultipartTextMessage(phone, null, parts, pending, null)
+                            if (parts.size == 1) manager.sendTextMessage(phone, null, parts[0], pending[0], null)
+                            else manager.sendMultipartTextMessage(phone, null, parts, pending, null)
+                            submitted()
                         }
                     } catch (_: SecurityException) {
-                        if (continuation.isActive) continuation.resume(SmsOutcome.FAILED)
+                        if (continuation.isActive) continuation.resume(Attempt(SmsOutcome.FAILED, "SMS permission or phone policy blocked the request."))
                     } catch (_: IllegalArgumentException) {
-                        if (continuation.isActive) continuation.resume(SmsOutcome.FAILED)
+                        if (continuation.isActive) continuation.resume(Attempt(SmsOutcome.FAILED, "SMS permission or phone policy blocked the request."))
                     } catch (_: UnsupportedOperationException) {
-                        if (continuation.isActive) continuation.resume(SmsOutcome.FAILED)
+                        if (continuation.isActive) continuation.resume(Attempt(SmsOutcome.FAILED, "Android reports that SMS is unavailable on this device."))
                     }
                 }
-            } ?: SmsOutcome.UNKNOWN
+            } ?: Attempt(SmsOutcome.UNKNOWN, "The phone did not confirm submission within 20 seconds. No automatic resend to avoid duplicates.")
         } finally {
             receiver?.let { runCatching { context.unregisterReceiver(it) } }
             pending.forEach { it.cancel() }

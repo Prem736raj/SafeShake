@@ -31,4 +31,17 @@ class Phase3PolicyTest {
         assertTrue(summary.contains("3 unconfirmed"))
         assertTrue(summary.contains("Recipient receipt is not confirmed"))
     }
+
+    @Test fun gpsUpdateIncludesAvailableDetailsAndNeverInventsMissingValues() {
+        val fix = EmergencyLocation(37.4219999, -122.0840575, 4.7f, 1_700_000_000_000L, false,
+            altitudeMeters = 12.5, addressLine = "Synthetic address")
+        val message = EmergencyMessage.build(fix, "https://alerts.example/view#private", update = true)
+        assertTrue(message.startsWith("SafeShake SOS location update"))
+        assertTrue(message.contains("GPS: 37.4219999, -122.0840575"))
+        assertTrue(message.contains("Plus Code: 849VCWC8+Q9"))
+        assertTrue(message.contains("Address: Synthetic address"))
+        assertTrue(message.contains("Altitude: 12 m"))
+        assertFalse(message.contains("Travel direction"))
+        assertFalse(EmergencyMessage.build(null).contains("Altitude:"))
+    }
 }

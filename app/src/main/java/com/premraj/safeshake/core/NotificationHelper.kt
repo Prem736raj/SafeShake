@@ -36,7 +36,7 @@ class NotificationHelper(private val context: Context) {
         manager.createNotificationChannels(listOf(safetyChannel, emergencyChannel))
     }
 
-    fun armedNotification(flashlightGestureEnabled: Boolean, locationReady: Boolean = false, microphoneReady: Boolean = false): Notification {
+    fun armedNotification(flashlightGestureEnabled: Boolean, locationReady: Boolean = false, microphoneReady: Boolean = false, sensingMessage: String = "", cameraReady: Boolean = false, receiving: Boolean = false): Notification {
         val contentIntent = PendingIntent.getActivity(
             context,
             10,
@@ -58,10 +58,12 @@ class NotificationHelper(private val context: Context) {
             "5 shakes: SOS • Flashlight gesture is disabled"
         }
 
+        val cameraText = if (cameraReady) " • Camera access ready" else ""
         return NotificationCompat.Builder(context, SAFETY_MODE_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_safeshake)
-            .setContentTitle("Safety Mode armed")
-            .setContentText("$gestureText • SOS location ${if (locationReady) "ready" else "off"} • Microphone ${if (microphoneReady) "ready for SOS" else "off"}")
+            .setContentTitle(if (receiving) "Safety Mode armed" else "Checking motion sensor…")
+            .setContentText("$gestureText • SOS location ${if (locationReady) "ready" else "off"} • Microphone ${if (microphoneReady) "ready for SOS" else "off"}$cameraText")
+            .setStyle(NotificationCompat.BigTextStyle().bigText("$gestureText • SOS location ${if (locationReady) "ready" else "off"} • Microphone ${if (microphoneReady) "ready for SOS" else "off"}$cameraText. $sensingMessage"))
             .setContentIntent(contentIntent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -71,6 +73,39 @@ class NotificationHelper(private val context: Context) {
             .addAction(0, "Disarm", disarmIntent)
             .build()
     }
+
+    fun flashlightNotification(receiving: Boolean, sensingMessage: String): Notification {
+        val stop = PendingIntent.getService(
+            context, 12,
+            Intent(context, SafetyMonitoringService::class.java)
+                .setAction(SafetyMonitoringService.ACTION_STOP)
+                .putExtra(SafetyMonitoringService.EXTRA_STOP_LIGHT_ONLY, true),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val text = "Shake twice to toggle the light. SOS is off."
+        return NotificationCompat.Builder(context, SAFETY_MODE_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_safeshake)
+            .setContentTitle(if (receiving) "Flashlight only" else "Flashlight only • Checking sensor…")
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText("$text $sensingMessage"))
+            .setContentIntent(openAppPendingIntent(13))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .addAction(0, "Stop flashlight", stop)
+            .build()
+    }
+
+    fun monitoringStoppedNotification(message: String, lightOnly: Boolean = false): Notification = NotificationCompat.Builder(context, SAFETY_MODE_CHANNEL_ID)
+        .setSmallIcon(R.drawable.ic_safeshake)
+        .setContentTitle(if (lightOnly) "Flashlight shortcut stopped" else "Safety Mode stopped")
+        .setContentText(message)
+        .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+        .setContentIntent(openAppPendingIntent(30))
+        .setAutoCancel(true)
+        .build()
 
     fun sosCountdownNotification(secondsRemaining: Int): Notification {
         val cancelIntent = PendingIntent.getService(
@@ -85,6 +120,7 @@ class NotificationHelper(private val context: Context) {
         return NotificationCompat.Builder(context, EMERGENCY_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_safeshake)
             .setContentTitle("SOS starts in $secondsRemaining seconds")
+            .setSilent(true)
             .setOnlyAlertOnce(true)
             .setContentText("Cancel now if this was triggered accidentally.")
             .setContentIntent(openAppPendingIntent(20))
@@ -109,6 +145,7 @@ class NotificationHelper(private val context: Context) {
         val builder = NotificationCompat.Builder(context, EMERGENCY_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_safeshake)
             .setContentTitle("SOS active")
+            .setSilent(true)
             .setContentText(summary)
             .setStyle(NotificationCompat.BigTextStyle().bigText(summary))
             .setOnlyAlertOnce(true)
@@ -120,7 +157,7 @@ class NotificationHelper(private val context: Context) {
             .addAction(0, "I'm safe", stopIntent)
         if (!primaryPhone.isNullOrBlank()) {
             val callIntent = PendingIntent.getActivity(context, 24,
-                Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", primaryPhone, null)),
+                Intent(if (PermissionCoordinator.callGranted(context)) Intent.ACTION_CALL else Intent.ACTION_DIAL, Uri.fromParts("tel", primaryPhone, null)),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             builder.addAction(0, "Call primary contact", callIntent)
         }

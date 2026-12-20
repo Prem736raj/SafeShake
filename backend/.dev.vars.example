@@ -1,0 +1,20 @@
+# Copy to .dev.vars for local development only. Leave unset until the owner has
+# configured a WhatsApp Business account, approved templates and recipient opt-in.
+WHATSAPP_GATEWAY_KEY=
+WHATSAPP_ACCESS_TOKEN=
+WHATSAPP_PHONE_NUMBER_ID=
+WHATSAPP_TEMPLATE_NAME=
+WHATSAPP_PHOTO_TEMPLATE_NAME=
+WHATSAPP_TEMPLATE_LANGUAGE=en_US
+WHATSAPP_ALLOWED_RECIPIENTS=
+WHATSAPP_GRAPH_VERSION=v26.0
+# Optional experimental owned-account relay instead of Business Cloud API:
+WHATSAPP_TRANSPORT=cloud_api
+WHATSAPP_RELAY_ORIGIN=
+WHATSAPP_RELAY_KEY=
+
+# Optional SafeShake Direct browser alerts; no WhatsApp/Meta account required.
+# Generate and provision these only when deploying the owner's real service.
+VAPID_PUBLIC_KEY=
+VAPID_PRIVATE_KEY=
+VAPID_SUBJECT=mailto:realbonlabs@gmail.com

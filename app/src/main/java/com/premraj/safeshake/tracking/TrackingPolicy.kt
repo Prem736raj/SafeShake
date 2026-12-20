@@ -13,6 +13,13 @@ object TrackingPolicy {
         require(uri.scheme == "https" || (debug && uri.scheme == "http" && uri.host in listOf("localhost", "127.0.0.1", "10.0.2.2")))
         uri.toASCIIString()
     }.getOrNull()
-    fun token(): String = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32).also { SecureRandom().nextBytes(it) })
+    fun token(nowEpochMs: Long = System.currentTimeMillis()): String {
+        val issuedSeconds = nowEpochMs / 1_000L
+        require(issuedSeconds in 0..0xffff_ffffL)
+        val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        bytes[0] = 1
+        for (index in 0..3) bytes[index + 1] = (issuedSeconds ushr (24 - index * 8)).toByte()
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+    }
     fun usableFix(timestamp: Long, now: Long) = timestamp in (now - 900_000L)..(now + 60_000L)
 }

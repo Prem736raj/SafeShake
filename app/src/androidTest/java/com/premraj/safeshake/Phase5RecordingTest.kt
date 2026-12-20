@@ -117,21 +117,23 @@ class Phase5RecordingTest {
         }
     }
     @Test fun fOfflineBackupAndRemoteDeletionRetryWithoutRestoringLocalAudio() = runBlocking {
-        val repository = SettingsRepository(context); val original = repository.settings.first().recordingBackupEnabled
+        val repository = SettingsRepository(context); val originalSettings = repository.settings.first(); val original = originalSettings.recordingBackupEnabled
         repository.setRecordingBackupEnabled(true)
         val clip = SavedRecording(id(), System.currentTimeMillis(), 1000, fakeMp4.size, session("http://localhost:8788"), "pending")
         val online = clip.copy(backup = clip.backup!!.copy(endpoint = "http://localhost:8787"))
         try {
+            repository.setTrackingEndpoint(clip.backup!!.endpoint); repository.setRecordingBackupEnabled(true)
             vault.save(clip, fakeMp4)
             val worker = TestListenableWorkerBuilder<RecordingBackupWorker>(context).build()
             assertEquals(ListenableWorker.Result.retry(), worker.doWork())
             assertEquals("pending", vault.read(clip.id).first.backupState)
+            repository.setTrackingEndpoint(online.backup!!.endpoint); repository.setRecordingBackupEnabled(true)
             vault.save(online, fakeMp4); assertEquals(ListenableWorker.Result.success(), worker.doWork())
             assertEquals("uploaded", vault.read(clip.id).first.backupState); assertEquals(200, readRemote(online))
             vault.delete(clip.id); assertFalse(vault.list().any { it.id == clip.id }); assertTrue(vault.pendingDeletes().any { it.id == clip.id })
             assertEquals(ListenableWorker.Result.success(), worker.doWork()); assertEquals(404, readRemote(online))
             assertFalse(vault.pendingDeletes().any { it.id == clip.id })
-        } finally { repository.setRecordingBackupEnabled(original); if (vault.list().any { it.id == clip.id }) vault.delete(clip.id); vault.completeDelete(clip.id) }
+        } finally { repository.setTrackingEndpoint(originalSettings.trackingEndpoint); repository.setLiveTrackingEnabled(originalSettings.liveTrackingEnabled); repository.setRecordingBackupEnabled(original); if (vault.list().any { it.id == clip.id }) vault.delete(clip.id); vault.completeDelete(clip.id) }
     }
     @Test fun gDisabledBackupCancelsQueuedUpload() = runBlocking {
         SettingsRepository(context).setRecordingBackupEnabled(false)

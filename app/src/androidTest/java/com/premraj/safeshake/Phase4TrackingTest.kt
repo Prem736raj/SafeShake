@@ -93,4 +93,28 @@ class Phase4TrackingTest {
             assertEquals("safe", remote.getString("state")); assertTrue(remote.isNull("point"))
         } finally { store.remove(original.reader) }
     }
+
+    @Test fun recoveryHonorsSafeIntentBeforeAsyncClosureHasReachedStorage() = runBlocking {
+        val store = TrackingStore(context)
+        val session = session()
+        val api = TrackingApi()
+        try {
+            TrackingRuntime.activeReader = session.reader
+            store.add(session)
+            api.create(session)
+            assertEquals("active", store.sessions().first { it.reader == session.reader }.state)
+            // The foreground owner has stopped, but its queued IO closure has not run yet.
+            TrackingRuntime.pendingEnds.record(session.reader, "safe", session.expiresAt)
+            TrackingRuntime.activeReader = null
+            val worker = TestListenableWorkerBuilder<TrackingRetryWorker>(context).build()
+            assertEquals(ListenableWorker.Result.success(), worker.doWork())
+            assertFalse(store.sessions().any { it.reader == session.reader })
+            assertEquals("safe", api.view(session).getString("state"))
+            assertNull(TrackingRuntime.pendingEnds.stateFor(session.reader))
+        } finally {
+            TrackingRuntime.activeReader = null
+            TrackingRuntime.pendingEnds.complete(session.reader)
+            store.remove(session.reader)
+        }
+    }
 }

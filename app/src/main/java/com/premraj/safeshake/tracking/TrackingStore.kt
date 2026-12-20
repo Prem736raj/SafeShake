@@ -17,6 +17,10 @@ import javax.crypto.spec.GCMParameterSpec
 data class TrackingSession(
     val endpoint: String, val reader: String, val writer: String, val expiresAt: Long,
     val state: String = "active", val sequence: Long = 0, val point: EmergencyLocation? = null,
+    val directRequested: Boolean = false, val directRecipientIds: List<String> = emptyList(), val directAttempted: Boolean = false,
+    val whatsappRequested: Boolean = false, val whatsappRecipients: List<String> = emptyList(), val whatsappAttempted: Boolean = false,
+    val whatsappTransport: String = "cloud_api",
+    val whatsappPoint: EmergencyLocation? = null,
 ) {
     val viewLink get() = "$endpoint/track#$reader"
 }
@@ -63,12 +67,18 @@ class TrackingStore(context: Context) {
             val json = array.getJSONObject(index)
             val p = json.optJSONObject("point")
             TrackingSession(json.getString("endpoint"), json.getString("reader"), json.getString("writer"), json.getLong("expiresAt"),
-                json.getString("state"), json.getLong("sequence"), p?.let { EmergencyLocation(it.getDouble("latitude"), it.getDouble("longitude"), it.getDouble("accuracyMeters").toFloat(), it.getLong("timestampEpochMs"), true) })
+                json.getString("state"), json.getLong("sequence"), p?.let { EmergencyLocation(it.getDouble("latitude"), it.getDouble("longitude"), it.getDouble("accuracyMeters").toFloat(), it.getLong("timestampEpochMs"), true) },
+                json.optBoolean("directRequested"), json.optJSONArray("directRecipientIds")?.let { ids -> (0 until ids.length()).map { ids.getString(it) }.take(5) }.orEmpty(), json.optBoolean("directAttempted"),
+                json.optBoolean("whatsappRequested"), json.optJSONArray("whatsappRecipients")?.let { ids -> (0 until ids.length()).map { ids.getString(it) }.take(5) }.orEmpty(), json.optBoolean("whatsappAttempted"), json.optString("whatsappTransport", "cloud_api"),
+                json.optJSONObject("whatsappPoint")?.let { EmergencyLocation(it.getDouble("latitude"), it.getDouble("longitude"), it.getDouble("accuracyMeters").toFloat(), it.getLong("timestampEpochMs"), true) })
         }
     }
     private fun write(sessions: List<TrackingSession>) {
         val array = JSONArray()
         sessions.forEach { session -> array.put(JSONObject().put("endpoint", session.endpoint).put("reader", session.reader).put("writer", session.writer)
+            .put("directRequested", session.directRequested).put("directRecipientIds", JSONArray(session.directRecipientIds.take(5))).put("directAttempted", session.directAttempted)
+            .put("whatsappRequested", session.whatsappRequested).put("whatsappRecipients", JSONArray(session.whatsappRecipients.take(5))).put("whatsappAttempted", session.whatsappAttempted).put("whatsappTransport", session.whatsappTransport)
+            .put("whatsappPoint", session.whatsappPoint?.json())
             .put("expiresAt", session.expiresAt).put("state", session.state).put("sequence", session.sequence).put("point", session.point?.json())) }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
         val bytes = cipher.iv + cipher.doFinal(array.toString().toByteArray(Charsets.UTF_8))

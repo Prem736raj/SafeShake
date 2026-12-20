@@ -1,30 +1,25 @@
 package com.premraj.safeshake.ui
 
-import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.premraj.safeshake.core.EmergencyCallController
 import com.premraj.safeshake.core.EmergencyLocationManager
 import com.premraj.safeshake.core.PermissionCoordinator
 import com.premraj.safeshake.data.AppSettings
 import com.premraj.safeshake.data.SettingsRepository
 import com.premraj.safeshake.emergency.EmergencyMessage
+import com.premraj.safeshake.emergency.SmsReadiness
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -33,78 +28,30 @@ internal fun EmergencySetup(settings: AppSettings, repository: SettingsRepositor
     val context = LocalContext.current
     val scope = rememberSafeScope()
     refreshOnResume()
-    var consent by remember { mutableStateOf<String?>(null) }
-    var feedback by remember { mutableStateOf("") }
     var preview by remember { mutableStateOf("") }
-    var previewBusy by remember { mutableStateOf(false) }
-    val smsPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        scope.launch { repository.setSosSmsEnabled(granted) }
-        feedback = if (granted) "Automatic SOS SMS enabled." else "SMS permission denied. You can still use the call shortcut."
+    var busy by remember { mutableStateOf(false) }
+    listOf(Triple(SafeSymbol.PHONE, "Automatic call", settings.sosCallEnabled && PermissionCoordinator.callGranted(context)),
+        Triple(SafeSymbol.MESSAGE, "Automatic SOS SMS", settings.sosSmsEnabled && SmsReadiness.read(context).problem == null),
+        Triple(SafeSymbol.LOCATION, "Include SOS location", settings.sosLocationEnabled && PermissionCoordinator.locationGranted(context) && phoneLocationEnabled(context)),
+        Triple(SafeSymbol.QUIET, "Quiet emergency", settings.sosQuietEnabled && PermissionCoordinator.quietAccessGranted(context))).forEach { (icon, title, ready) ->
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            SafeIcon(icon); Text(title, Modifier.weight(1f)); Text(if (ready) "On" else "Off")
+        }
     }
-    val locationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        val granted = PermissionCoordinator.locationGranted(context)
-        scope.launch { repository.setSosLocationEnabled(granted) }
-        feedback = if (granted) "SOS location enabled. Approximate location is also supported." else "Location permission denied. SOS can send a message without location."
-    }
-    Text("Contact alerts", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-    Text("After the 5-second SOS countdown, SafeShake can send an automated SMS to your saved contacts. SMS charges may apply. Call opens the dialer for your primary contact.")
-    SwitchRow("Automatic SOS SMS", settings.sosSmsEnabled, !settings.isArmed) { enabled ->
-        if (enabled) consent = "sms" else scope.launch { repository.setSosSmsEnabled(false) }
-    }
-    Text(if (PermissionCoordinator.smsGranted(context)) "SMS permission granted" else "SMS permission needed", style = MaterialTheme.typography.bodySmall)
-    SwitchRow("Include SOS location", settings.sosLocationEnabled, !settings.isArmed) { enabled ->
-        if (enabled) consent = "location" else scope.launch { repository.setSosLocationEnabled(false) }
-    }
-    Text(if (PermissionCoordinator.locationGranted(context)) "${if (PermissionCoordinator.fineLocationGranted(context)) "Precise" else "Approximate"} location permitted" else "Location permission needed", style = MaterialTheme.typography.bodySmall)
-    Text("Location is requested during SOS or the preview below. A recent cached location may be used and is labelled with its time and accuracy. Contacts are sent a Maps link through SMS. Optional live sharing is configured separately below.", style = MaterialTheme.typography.bodySmall)
-    if (settings.isArmed) Text("Disarm Safety Mode to change contact-alert options, then re-arm to apply them.", color = MaterialTheme.colorScheme.primary)
-    if (feedback.isNotBlank()) Text(feedback, style = MaterialTheme.typography.bodySmall)
-    OutlinedButton(onClick = { openExternal(context, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))) }) {
-        Text("Open permission settings")
-    }
-    OutlinedButton(
-        enabled = PermissionCoordinator.locationGranted(context) && !previewBusy,
-        onClick = {
-            scope.launch {
-                previewBusy = true
-                try {
-                    preview = EmergencyMessage.build(EmergencyLocationManager(context).getBestLocation())
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    preview = "Location preview failed. Check location services and permissions."
-                } finally { previewBusy = false }
-            }
-        },
-    ) { Text(if (previewBusy) "Obtaining preview…" else "Preview location message (no SMS sent)") }
+    OutlinedButton(enabled = PermissionCoordinator.locationGranted(context) && !busy, onClick = {
+        scope.launch {
+            busy = true
+            try { preview = EmergencyMessage.build(EmergencyLocationManager(context).getBestLocation()) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { preview = "Location unavailable. Check phone location settings." }
+            finally { busy = false }
+        }
+    }) { IconLabel(SafeSymbol.LOCATION, if (busy) "Finding location…" else "Preview GPS message") }
     if (preview.isNotBlank()) Text(preview, style = MaterialTheme.typography.bodySmall)
-
-    if (consent != null) {
-        val isSms = consent == "sms"
-        AlertDialog(
-            onDismissRequest = { consent = null },
-            title = { Text(if (isSms) "Enable automatic emergency SMS?" else "Include your location in SOS?") },
-            text = { Text(if (isSms) "SafeShake will send an automated emergency SMS to each saved trusted contact after an SOS countdown completes, including location if enabled. This uses your default SMS SIM and may incur carrier charges. Test Gesture mode never sends messages." else "While Safety Mode is armed, SafeShake prepares location access so it can get your location during SOS with the screen locked. It requests location only during SOS or a preview. The Maps link and fix time are shared with trusted contacts by SMS if SMS is enabled. Allow while using the app; approximate access is supported.") },
-            confirmButton = { TextButton(onClick = {
-                consent = null
-                if (isSms) {
-                    if (PermissionCoordinator.smsGranted(context)) scope.launch { repository.setSosSmsEnabled(true) }
-                    else smsPermission.launch(Manifest.permission.SEND_SMS)
-                } else {
-                    if (PermissionCoordinator.locationGranted(context)) scope.launch { repository.setSosLocationEnabled(true) }
-                    else locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
-                }
-            }) { Text("Enable") } },
-            dismissButton = { TextButton(onClick = { consent = null }) { Text("Cancel") } },
-        )
-    }
-}
-
-@Composable
-private fun SwitchRow(title: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(title, modifier = Modifier.weight(1f).padding(top = 12.dp))
-        Switch(modifier = Modifier.semantics { contentDescription = title }, checked = checked, enabled = enabled, onCheckedChange = onChange)
+    ExpandableSection("How emergency alerts work") {
+        Text("Five full back-and-forth shakes and the 5-second countdown request the primary call and send SMS to all saved contacts when enabled. The first alert does not wait for GPS; one useful GPS/link update may follow. Carrier and multipart charges may apply. Grant access in Setup first. A default SIM, signal and carrier service are required; delivery is not guaranteed.")
+        Text("GPS messages include coordinates, accuracy, fix time and a map link. Live updates need a configured server. Personal WhatsApp sharing needs manual Send. Automatic WhatsApp requires a configured Cloud or linked sender and recipient consent.")
+        Text("Quiet mode suppresses SafeShake's siren and strobe, requests Do Not Disturb and lowers supported volumes. Protected sounds or call audio may remain audible. Ending SOS restores volumes unless you changed them yourself.")
     }
 }
 
@@ -125,5 +72,5 @@ internal fun openExternal(context: Context, intent: Intent): Boolean = try {
     true
 } catch (_: ActivityNotFoundException) { false } catch (_: SecurityException) { false }
 
-internal fun dialContact(context: Context, phone: String): Boolean =
-    openExternal(context, Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", phone, null)))
+internal fun directCallContact(context: Context, phone: String): Boolean = EmergencyCallController(context).call(phone).requested
+internal fun dialContact(context: Context, phone: String): Boolean = directCallContact(context, phone)

@@ -1,3 +1,5 @@
+> Historical design/validation record. For the current implementation and evidence, see [README.md](README.md) and [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
+
 # Phase 4 — live emergency sessions
 
 Phase 5 extends this backend with private audio storage and additional database migrations. Use [PHASE_5.md](PHASE_5.md) alongside this guide when configuring the current app/backend. The current Worker configuration requires an R2 bucket as well as D1, including for a deployment intended to use only location initially.

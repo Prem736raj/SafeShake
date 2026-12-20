@@ -1,3 +1,5 @@
+> Historical design/validation record. For the current implementation and evidence, see [README.md](README.md) and [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
+
 # Phase 3 — location, emergency SMS and contact calling
 
 Implemented: 7 October 2026. App version: 0.3.0, version code: 3.

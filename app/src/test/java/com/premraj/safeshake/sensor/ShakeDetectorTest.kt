@@ -47,5 +47,41 @@ class ShakeDetectorTest {
         assertFalse(sample.peakDetected)
     }
 
+    @Test
+    fun `confirmed detector waits for a complete return and emits it once`() {
+        val detector = ShakeDetector(requireReturnMovement = true) { Sensitivity.NORMAL }
+        detector.process(nanos(0), 0f, 0f, 9.81f)
+
+        assertFalse(detector.process(nanos(300), 8f, 0f, 9.81f).peakDetected)
+        assertTrue(detector.process(nanos(420), -8f, 0f, 9.81f).peakDetected)
+        assertFalse(detector.process(nanos(440), -8f, 0f, 9.81f).peakDetected)
+        assertFalse(detector.process(nanos(460), -8f, 0f, 9.81f).peakDetected)
+    }
+
+    @Test
+    fun `sensor restart discards a stroke that never returned`() {
+        val detector = ShakeDetector(requireReturnMovement = true) { Sensitivity.NORMAL }
+        detector.process(nanos(0), 0f, 0f, 9.81f)
+        assertFalse(detector.process(nanos(300), 8f, 0f, 9.81f).peakDetected)
+        detector.process(nanos(1_500), 0f, 0f, 9.81f)
+
+        assertFalse(detector.process(nanos(1_600), -8f, 0f, 9.81f).peakDetected)
+        assertTrue(detector.process(nanos(1_720), 8f, 0f, 9.81f).peakDetected)
+    }
+
+    @Test
+    fun `uneven halves need one strong stroke and a meaningful counterstroke`() {
+        val detector = ShakeDetector(requireReturnMovement = true) { Sensitivity.NORMAL }
+        detector.process(nanos(0), 0f, 0f, 9.81f)
+        assertFalse(detector.process(nanos(300), 8f, 0f, 9.81f).peakDetected)
+        assertFalse(detector.process(nanos(420), -3f, 0f, 9.81f).peakDetected)
+        assertTrue(detector.process(nanos(440), -3.3f, 0f, 9.81f).peakDetected)
+
+        detector.reset()
+        detector.process(nanos(1_000), 0f, 0f, 9.81f)
+        assertFalse(detector.process(nanos(1_300), 3.3f, 0f, 9.81f).peakDetected)
+        assertTrue(detector.process(nanos(1_420), -5f, 0f, 9.81f).peakDetected)
+    }
+
     private fun nanos(milliseconds: Long): Long = milliseconds * 1_000_000L
 }

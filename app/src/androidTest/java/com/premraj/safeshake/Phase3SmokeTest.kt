@@ -41,21 +41,27 @@ class Phase3SmokeTest {
         instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.ACCESS_COARSE_LOCATION)
         if (Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.onActivity { activity ->
-                ContextCompat.startForegroundService(activity, Intent(activity, SafetyMonitoringService::class.java)
-                    .setAction(SafetyMonitoringService.ACTION_START)
-                    .putExtra(SafetyMonitoringService.EXTRA_LOCATION_READY, true))
-            }
             val repository = SettingsRepository(context)
-            withTimeout(5_000L) { repository.settings.first { it.isArmed } }
-            val dump = instrumentation.uiAutomation.executeShellCommand("dumpsys activity services ${context.packageName}")
-            val text = android.os.ParcelFileDescriptor.AutoCloseInputStream(dump).bufferedReader().use { it.readText() }
-            assertTrue(text.contains("isForeground=true"))
-            // Type 8 = location, 0x40000000 = specialUse on Android 14+.
-            assertTrue(text, text.contains("types=40000008") || text.contains("foregroundServiceType=0x40000008") || text.contains("foregroundServiceType=1073741832") ||
-                (Build.VERSION.SDK_INT < 34 && (text.contains("foregroundServiceType=0x8") || text.contains("foregroundServiceType=8"))))
-            scenario.onActivity { it.startService(Intent(it, SafetyMonitoringService::class.java).setAction(SafetyMonitoringService.ACTION_STOP)) }
-            withTimeout(5_000L) { repository.settings.first { !it.isArmed } }
+            try {
+                scenario.onActivity { activity ->
+                    ContextCompat.startForegroundService(activity, Intent(activity, SafetyMonitoringService::class.java)
+                        .setAction(SafetyMonitoringService.ACTION_START)
+                        .putExtra(SafetyMonitoringService.EXTRA_LOCATION_READY, true))
+                }
+                withTimeout(5_000L) { repository.settings.first { it.isArmed } }
+                val dump = instrumentation.uiAutomation.executeShellCommand("dumpsys activity services ${context.packageName}")
+                val text = android.os.ParcelFileDescriptor.AutoCloseInputStream(dump).bufferedReader().use { it.readText() }
+                assertTrue(text.contains("isForeground=true"))
+                // API 36 prefixes the hexadecimal types field with 0x; API 34 did not.
+                assertTrue(text, text.contains("types=40000008") || text.contains("types=0x40000008") ||
+                    text.contains("foregroundServiceType=0x40000008") || text.contains("foregroundServiceType=1073741832") ||
+                    (Build.VERSION.SDK_INT < 34 && (text.contains("types=0x8") || text.contains("types=8") ||
+                        text.contains("foregroundServiceType=0x8") || text.contains("foregroundServiceType=8"))))
+            } finally {
+                // An assertion failure must not leave this location-only service armed for later tests.
+                scenario.onActivity { it.startService(Intent(it, SafetyMonitoringService::class.java).setAction(SafetyMonitoringService.ACTION_STOP)) }
+                withTimeout(5_000L) { repository.settings.first { !it.isArmed } }
+            }
             assertFalse(repository.settings.first().isArmed)
         }
     }

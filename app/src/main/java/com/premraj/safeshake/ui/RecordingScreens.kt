@@ -29,6 +29,7 @@ import java.time.Instant
 @Composable
 internal fun RecordingSetup(settings: AppSettings, repository: SettingsRepository) {
     val context = LocalContext.current; val scope = rememberSafeScope()
+    val server by ServerSetupChecks.status.collectAsStateWithLifecycle()
     var consent by remember { mutableStateOf<String?>(null) }; var feedback by remember { mutableStateOf("") }
     val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         scope.launch { repository.setRecordingEnabled(granted) }
@@ -48,6 +49,7 @@ internal fun RecordingSetup(settings: AppSettings, repository: SettingsRepositor
         Switch(settings.recordingBackupEnabled, modifier = Modifier.semantics { contentDescription = "Back up audio to my SOS link" }, enabled = !settings.isArmed, onCheckedChange = {
             if (!it) scope.launch { repository.setRecordingBackupEnabled(false) }
             else if (!settings.recordingEnabled || !settings.liveTrackingEnabled) feedback = "Enable SOS recording and configured live SOS sharing first. The server must support audio backup."
+            else if (server.origin != settings.trackingEndpoint || !server.audio) feedback = "Check server connection above; compatible audio storage must be available."
             else consent = "backup"
         })
     }
@@ -88,6 +90,7 @@ internal fun RecordingsScreen() {
     val resume = refreshOnResume()
     var items by remember { mutableStateOf(emptyList<SavedRecording>()) }
     var pendingCount by remember { mutableIntStateOf(0) }
+    var blockedDeletionCount by remember { mutableIntStateOf(0) }
     var feedback by remember { mutableStateOf("") }
     var deleting by remember { mutableStateOf<SavedRecording?>(null) }
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
@@ -108,19 +111,20 @@ internal fun RecordingsScreen() {
     LaunchedEffect(recording.active) { if (recording.active) stopPlayback() }
     LaunchedEffect(revision, resume) {
         try {
-            val result = withContext(Dispatchers.IO) { vault.cleanup(); vault.list() to vault.pendingDeletes().size }
-            items = result.first; pendingCount = result.second
+            val result = withContext(Dispatchers.IO) { vault.cleanup(); Triple(vault.list(), vault.pendingDeletes().size, vault.blockedDeletionCount()) }
+            items = result.first; pendingCount = result.second; blockedDeletionCount = result.third
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { feedback = "Audio library unavailable. Check device storage." }
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("Emergency audio", style = MaterialTheme.typography.headlineMedium)
         RecordingStatusCard()
-        Text("Saved clips are encrypted locally. Playback stops when you leave this screen. Clips older than 7 days are removed when the app or cleanup task runs.")
+        ExpandableSection("Audio storage details", SafeSymbol.LOCK) { Text("Encrypted on this phone. Playback stops when you leave. Clips older than 7 days are removed when cleanup runs.") }
+        if (blockedDeletionCount > 0) Text("$blockedDeletionCount damaged deletion request(s) were isolated. Other audio remains usable. These remote removals could not be confirmed; original link access still expires. Encrypted recovery records are removed when cleanup runs after 7 days.", color = MaterialTheme.colorScheme.error)
         if (pendingCount > 0) Text("$pendingCount remote deletion request(s) pending. Reconnect to complete removal; link access expires within 2 hours of SOS.")
-        OutlinedButton(onClick = { RecordingBackupWorker.enqueue(context); feedback = "Backups and deletions will retry with internet. Disabled backup cancels pending uploads." }) { Text("Retry backup and deletion") }
+        OutlinedButton(onClick = { RecordingBackupWorker.enqueue(context); feedback = "Backups and deletions will retry with internet. Disabled backup cancels pending uploads." }) { IconLabel(SafeSymbol.REFRESH, "Retry backup & deletion") }
         if (feedback.isNotBlank()) Text(feedback)
-        if (items.isEmpty()) Text(if (recording.active) "The first clip will appear after about a minute or when SOS ends." else "No saved recordings. Enable recording in Settings before arming.")
+        if (items.isEmpty()) Text(if (recording.active) "Saving the first clip…" else "No recordings yet. Enable audio in Settings.")
         items.forEach { item -> Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(Instant.ofEpochMilli(item.createdAt).toString(), style = MaterialTheme.typography.titleSmall)

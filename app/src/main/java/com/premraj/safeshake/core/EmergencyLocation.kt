@@ -12,6 +12,10 @@ data class EmergencyLocation(
     val accuracyMeters: Float,
     val timestampEpochMs: Long,
     val fromFallback: Boolean,
+    val altitudeMeters: Double? = null,
+    val bearingDegrees: Float? = null,
+    val addressLine: String? = null,
+    val plusCode: String? = null,
 ) {
     fun mapsLink(): String = "https://maps.google.com/?q=$latitude,$longitude"
     fun description(): String = "${if (fromFallback) "Last known" else "Recent"} location, accuracy about ${accuracyMeters.toInt()} m, recorded ${Instant.ofEpochMilli(timestampEpochMs)}"

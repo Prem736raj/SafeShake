@@ -1,47 +1,38 @@
 package com.premraj.safeshake.feature.test
 
 import android.content.Context
-import android.hardware.Sensor
-import android.hardware.SensorEvent
-import android.hardware.SensorEventListener
-import android.hardware.SensorManager
+import android.os.SystemClock
+import com.premraj.safeshake.sensor.AccelerometerSource
 import com.premraj.safeshake.sensor.Sensitivity
-import com.premraj.safeshake.sensor.ShakeDetector
-import com.premraj.safeshake.sensor.ShakeSample
+import com.premraj.safeshake.sensor.SafetyGestureDetector
+import com.premraj.safeshake.sensor.GestureReading
+import com.premraj.safeshake.sensor.GestureAction
 
 class TestGestureSession(
     context: Context,
-    private val sensitivityProvider: () -> Sensitivity,
-    private val onSample: (ShakeSample) -> Unit,
-) : SensorEventListener {
-    private val sensorManager = context.getSystemService(SensorManager::class.java)
-    private val accelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-    private val detector = ShakeDetector(sensitivityProvider)
+    sensitivityProvider: () -> Sensitivity,
+    private val onSample: (GestureReading) -> Unit,
+    onSensorState: (String) -> Unit = {},
+    onUnavailable: () -> Unit = {},
+) {
+    private val detector = SafetyGestureDetector(sensitivityProvider)
+    private val source = AccelerometerSource(context,
+        onSample = { timestamp, x, y, z ->
+            val reading = detector.process(timestamp, x, y, z)
+            onSample(reading.copy(action = reading.action ?: detector.resolveIdle(SystemClock.elapsedRealtime())))
+        },
+        onState = { sensor, receiving ->
+            if (sensor != null) {
+                if (!receiving) detector.reset()
+                onSensorState(if (receiving) "Shake readings received" else "Waiting for shake readings…")
+            }
+        },
+        onUnavailable = {
+            onSensorState("No shake readings. Check phone sensor privacy and battery settings, then try again.")
+            onUnavailable()
+        })
 
-    fun isAvailable(): Boolean = accelerometer != null
-
-    fun start(): Boolean {
-        val sensor = accelerometer ?: return false
-        detector.reset()
-        return sensorManager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
-    }
-
-    fun stop() {
-        sensorManager.unregisterListener(this)
-        detector.reset()
-    }
-
-    override fun onSensorChanged(event: SensorEvent) {
-        if (event.sensor.type != Sensor.TYPE_ACCELEROMETER) return
-        onSample(
-            detector.process(
-                timestampNanos = event.timestamp,
-                x = event.values[0],
-                y = event.values[1],
-                z = event.values[2],
-            ),
-        )
-    }
-
-    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    fun start(): Boolean { detector.reset(); return source.start() }
+    fun stop() { source.stop(); detector.reset() }
+    fun resolveIdle(timestampMs: Long): GestureAction? = detector.resolveIdle(timestampMs)
 }

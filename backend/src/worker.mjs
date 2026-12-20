@@ -1,11 +1,15 @@
 import { page, pageScript, pageStyle } from './page.mjs';
 import { audioRoute,cleanupSessions,audioMarkup,audioScript } from './audio.mjs';
+import { photoRoute, photoMarkup, photoScript, probePhotoSchema, PHOTO_MAX_BYTES, PHOTO_MAX_PER_SESSION } from './photos.mjs';
+import { whatsappRoute, whatsappConfiguration, probeWhatsAppSchema, WHATSAPP_MAX_RECIPIENTS } from './whatsapp.mjs';
+import { directRoute, directConfiguration, probeDirectSchema, DIRECT_MAX_CONTACTS } from './direct.mjs';
+import { directPage, directScript, directStyle, directServiceWorker } from './direct-page.mjs';
+import { SESSION_MS, CLOCK_SKEW_MS, TOKEN_VERSION, tokenPattern, issuedToken, clockOf } from './policy.mjs';
 
-const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const headers = {
   'Cache-Control':'no-store', 'Referrer-Policy':'no-referrer',
   'X-Content-Type-Options':'nosniff',
-  'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+  'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src blob:; img-src blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 };
 const json = (value, status=200) => new Response(JSON.stringify(value), {status, headers:{...headers,'Content-Type':'application/json'}});
 async function hash(token) {
@@ -30,23 +34,94 @@ function validPoint(p, now) {
     Number.isFinite(p.accuracyMeters) && p.accuracyMeters>=0 && p.accuracyMeters<=100000 &&
     Number.isSafeInteger(p.timestampEpochMs) && p.timestampEpochMs<=now+60000 && p.timestampEpochMs>=now-900000;
 }
-async function authenticate(request, env, column) {
+async function authenticate(request, env, column, clock=Date.now) {
   const token=request.headers.get('Authorization')?.replace(/^Bearer /,'');
   if(!tokenPattern.test(token || '')) return null;
   const hashed=await hash(token);
   const session=await env.DB.prepare(`SELECT * FROM sessions WHERE ${column} = ?`).bind(hashed).first();
   if(session)return session;
   if(column==='reader_hash' && await env.DB.prepare('SELECT reader_hash FROM revoked_readers WHERE reader_hash = ?').bind(hashed).first())return {expires_at:0};
+  if(column==='reader_hash' && issuedToken(token,clockOf(clock)())?.expired)return {expires_at:0};
   return null;
 }
-export async function handle(request, env, now=Date.now()) {
+async function capabilities(env) {
+  const whatsappConfig = whatsappConfiguration(env);
+  const directConfig = directConfiguration(env);
+  const checks = { database: 'unconfigured', audio: 'unconfigured', photoSchema: 'unconfigured', whatsappSchema: 'unconfigured', whatsapp: whatsappConfig ? 'configured' : 'unconfigured', directSchema: 'unconfigured', direct: directConfig ? 'configured' : 'unconfigured', limits: 'unconfigured' };
+  await Promise.all([
+    (async () => {
+      if (!env.DB) return;
+      try {
+        await env.DB.prepare('SELECT token_version,reader_valid_until FROM sessions LIMIT 0').bind().all();
+        await env.DB.prepare('SELECT deleted,ready,object_key FROM recordings LIMIT 0').bind().all();
+        await env.DB.prepare('SELECT expires_at FROM revoked_readers LIMIT 0').bind().all();
+        checks.database = 'ok';
+      } catch { checks.database = 'unavailable'; }
+    })(),
+    (async () => {
+      if (!env.DB) return;
+      try { await probePhotoSchema(env); checks.photoSchema = 'ok'; }
+      catch { checks.photoSchema = 'unavailable'; }
+    })(),
+    (async () => {
+      if (!env.DB) return;
+      try { await probeWhatsAppSchema(env); checks.whatsappSchema = 'ok'; }
+      catch { checks.whatsappSchema = 'unavailable'; }
+    })(),
+    (async () => {
+      if (!env.DB) return;
+      try { await probeDirectSchema(env); checks.directSchema = 'ok'; }
+      catch { checks.directSchema = 'unavailable'; }
+    })(),
+    (async () => {
+      if (!env.AUDIO) return;
+      try {
+        // Probe the binding without creating an object or returning bucket data.
+        await env.AUDIO.list({ prefix: '__safeshake_readiness__/', limit: 1 });
+        checks.audio = 'ok';
+      } catch { checks.audio = 'unavailable'; }
+    })(),
+  ]);
+  if (typeof env.CREATE_LIMIT?.limit === 'function' && typeof env.READ_LIMIT?.limit === 'function') checks.limits = 'ok';
+  const tracking = checks.database === 'ok' && checks.limits === 'ok';
+  const audioBackup = tracking && checks.audio === 'ok';
+  const photoBackup = tracking && checks.audio === 'ok' && checks.photoSchema === 'ok';
+  const whatsapp = tracking && !!whatsappConfig && checks.whatsappSchema === 'ok';
+  const directAlerts = tracking && !!directConfig && checks.directSchema === 'ok';
+  return { apiVersion: 1, ready: tracking && audioBackup && photoBackup && (!whatsappConfig || whatsapp),
+    capabilities: { tracking, audioBackup, photoBackup, whatsapp, directAlerts },
+    direct: { maxContacts: DIRECT_MAX_CONTACTS, acceptedMeaning: 'provider_accepted_not_delivery' },
+    photo: { maxBytes: PHOTO_MAX_BYTES, maxPerSession: PHOTO_MAX_PER_SESSION },
+    whatsapp: { maxRecipients: WHATSAPP_MAX_RECIPIENTS, maxInitialPerRecipient: 1, maxPhotosPerRecipient: 1, acceptedMeaning: 'api_accepted_not_delivery',
+      transport: whatsappConfig?.transport || 'unconfigured', experimental: whatsappConfig?.transport === 'linked_device' },
+    session: { maxDurationMs: SESSION_MS, maxClockSkewMs: CLOCK_SKEW_MS, tokenVersion: TOKEN_VERSION }, checks };
+}
+
+export async function handle(request, env, clock=Date.now, fetcher=fetch) {
+  const time = clockOf(clock), now = time();
   const url=new URL(request.url), path=url.pathname;
-  const audio=await audioRoute(request,env,now,authenticate,json,headers);
+  const direct=await directRoute(request,env,time,authenticate,json,hash,fetcher);
+  if(direct)return direct;
+  const whatsapp=await whatsappRoute(request,env,time,authenticate,json,hash,body,validPoint,fetcher);
+  if(whatsapp)return whatsapp;
+  const photo=await photoRoute(request,env,time,authenticate,json,headers,hash);
+  if(photo)return photo;
+  const audio=await audioRoute(request,env,time,authenticate,json,headers);
   if(audio)return audio;
   if(request.method==='GET' && path==='/health') return json({ok:true});
-  if(request.method==='GET' && ['/track','/'].includes(path)) return new Response(page.replace('</main>',audioMarkup+'</main>'),{headers:{...headers,'Content-Type':'text/html; charset=utf-8'}});
-  if(request.method==='GET' && path==='/tracking.js') return new Response(pageScript+audioScript,{headers:{...headers,'Content-Type':'text/javascript; charset=utf-8'}});
+  if(request.method==='GET' && path==='/v1/capabilities') {
+    if (env.READ_LIMIT && !(await env.READ_LIMIT.limit({key:'capabilities:'+(request.headers.get('CF-Connecting-IP') || 'local')})).success) return json({error:'rate_limited'},429);
+    const result = await capabilities(env);
+    return json(result, result.ready ? 200 : 503);
+  }
+  if(request.method==='GET' && ['/track','/'].includes(path)) return new Response(page.replace('</main>',photoMarkup+audioMarkup+'</main>'),{headers:{...headers,'Content-Type':'text/html; charset=utf-8'}});
+  if(request.method==='GET' && path==='/tracking.js') return new Response(pageScript+audioScript+photoScript,{headers:{...headers,'Content-Type':'text/javascript; charset=utf-8'}});
   if(request.method==='GET' && path==='/tracking.css') return new Response(pageStyle,{headers:{...headers,'Content-Type':'text/css; charset=utf-8'}});
+  const directHeaders={...headers,'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; worker-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"};
+  if(request.method==='GET' && path==='/direct')return new Response(directPage,{headers:{...directHeaders,'Content-Type':'text/html; charset=utf-8'}});
+  if(request.method==='GET' && path==='/direct.js')return new Response(directScript,{headers:{...directHeaders,'Content-Type':'text/javascript; charset=utf-8'}});
+  if(request.method==='GET' && path==='/direct.css')return new Response(directStyle,{headers:{...directHeaders,'Content-Type':'text/css; charset=utf-8'}});
+  if(request.method==='GET' && path==='/direct-sw.js')return new Response(directServiceWorker,{headers:{...directHeaders,'Content-Type':'text/javascript; charset=utf-8','Service-Worker-Allowed':'/direct'}});
   if(path==='/v1/sessions' && request.method==='POST') {
     const ip=request.headers.get('CF-Connecting-IP') || 'local';
     if(!(await env.CREATE_LIMIT.limit({key:ip})).success) return json({error:'rate_limited'},429);
@@ -58,26 +133,31 @@ export async function handle(request, env, now=Date.now()) {
     const existing=await env.DB.prepare('SELECT * FROM sessions WHERE reader_hash = ?').bind(reader).first();
     if(existing) {
       if(existing.writer_hash!==writer) return json({error:'conflict'},409);
-      if(existing.expires_at<=now) return json({error:'expired'},410);
+      if(existing.expires_at<=time()) return json({error:'expired'},410);
       return json({state:existing.state, expiresAt:existing.expires_at});
     }
-    if(!Number.isSafeInteger(data.expiresAt) || data.expiresAt<=now || data.expiresAt>now+21600000) return json({error:'invalid_expiry'},400);
-    const result=await env.DB.prepare('INSERT OR IGNORE INTO sessions(reader_hash,writer_hash,expires_at,updated_at) SELECT ?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM revoked_readers WHERE reader_hash = ?)').bind(reader,writer,data.expiresAt,now,reader).run();
+    const receivedAt = time();
+    const readerIssue = issuedToken(data.readerToken, receivedAt), writerIssue = issuedToken(data.writerToken, receivedAt);
+    if (readerIssue?.expired || writerIssue?.expired) return json({error:'expired'},410);
+    if (!readerIssue || !writerIssue) return json({error:'invalid_token_issuance'},400);
+    if(!Number.isSafeInteger(data.expiresAt) || data.expiresAt<=receivedAt || data.expiresAt>receivedAt+SESSION_MS+CLOCK_SKEW_MS) return json({error:'invalid_expiry'},400);
+    const expiresAt = Math.min(data.expiresAt, receivedAt + SESSION_MS, readerIssue.validUntil, writerIssue.validUntil);
+    const result=await env.DB.prepare('INSERT OR IGNORE INTO sessions(reader_hash,writer_hash,expires_at,updated_at,token_version,reader_valid_until) SELECT ?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM revoked_readers WHERE reader_hash = ?)').bind(reader,writer,expiresAt,receivedAt,TOKEN_VERSION,readerIssue.validUntil,reader).run();
     if(result.meta.changes!==1) {
       const raced=await env.DB.prepare('SELECT * FROM sessions WHERE reader_hash = ?').bind(reader).first();
       if(raced && raced.writer_hash===writer) return json({state:raced.state,expiresAt:raced.expires_at});
       if(await env.DB.prepare('SELECT reader_hash FROM revoked_readers WHERE reader_hash = ?').bind(reader).first())return json({error:'expired'},410);
       return json({error:'conflict'},409);
     }
-    return json({state:'active',expiresAt:data.expiresAt},201);
+    return json({state:'active',expiresAt},201);
   }
   const write=path==='/v1/session';
   const read=path==='/v1/view' || path==='/v1/ack';
   if(!write && !read) return json({error:'not_found'},404);
   if(!((path==='/v1/view' && request.method==='GET') || (path==='/v1/ack' && request.method==='POST') || (write && request.method==='PUT'))) return json({error:'method'},405);
-  const session=await authenticate(request,env,write?'writer_hash':'reader_hash');
+  const session=await authenticate(request,env,write?'writer_hash':'reader_hash',time);
   if(!session) return json({error:'unauthorized'},401);
-  if(session.expires_at<=now) return json({error:'expired'},410);
+  if(session.expires_at<=time()) return json({error:'expired'},410);
   if(read && !(await env.READ_LIMIT.limit({key:session.reader_hash})).success) return json({error:'rate_limited'},429);
   if(path==='/v1/view') return json({state:session.state, expiresAt:session.expires_at, updatedAt:session.updated_at,
     acknowledgedAt:session.acknowledged_at, point:session.point?JSON.parse(session.point):null});
@@ -103,5 +183,15 @@ export default {
   async fetch(request,env) {
     try {return await handle(request,env);} catch(error) {return json({error:error instanceof SyntaxError || error.message==='body' ? 'invalid_body':'server_error'},error instanceof SyntaxError || error.message==='body'?400:503);}
   },
-  async scheduled(_event,env) {await cleanupSessions(env,Date.now());}
+  async scheduled(_event,env) {
+    try {
+      const summary = await cleanupSessions(env, Date.now());
+      // Aggregate operational data only: no identities, tokens, locations or audio.
+      const log=summary.failed>0?console.warn:console.info;
+      log(JSON.stringify({event:'cleanup_summary',...summary}));
+    } catch {
+      console.error(JSON.stringify({event:'cleanup_failed',code:'storage_unavailable'}));
+      throw new Error('cleanup_failed');
+    }
+  }
 };

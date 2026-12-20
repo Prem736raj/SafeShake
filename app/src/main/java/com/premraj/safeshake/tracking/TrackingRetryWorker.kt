@@ -9,6 +9,7 @@ import java.util.concurrent.TimeUnit
 data class TrackingStatus(val message: String = "", val link: String = "", val acknowledgedAt: Long = 0)
 object TrackingRuntime {
     @Volatile var activeReader: String? = null
+    internal val pendingEnds = PendingTrackingEnds()
     val status = MutableStateFlow(TrackingStatus())
 }
 
@@ -19,18 +20,25 @@ class TrackingRetryWorker(context: Context, params: WorkerParameters) : Coroutin
         var retry = false
         try {
             store.pruneExpired()
+            TrackingRuntime.pendingEnds.pruneExpired()
             for (saved in store.sessions()) {
                 if (saved.state == "active" && saved.reader == TrackingRuntime.activeReader) continue
-                store.end(saved.reader, "stopped")
+                // end() releases foreground ownership before its IO write finishes.
+                // Honor the user's safe choice instead of racing it with an abandoned-session stop.
+                store.end(saved.reader, TrackingRuntime.pendingEnds.stateFor(saved.reader) ?: "stopped")
                 val session = store.sessions().firstOrNull { it.reader == saved.reader } ?: continue
                 try {
                     val api = TrackingApi()
                     api.create(session)
                     api.update(session)
                     store.remove(session.reader)
+                    TrackingRuntime.pendingEnds.complete(session.reader)
                     if (TrackingRuntime.activeReader == null) TrackingRuntime.status.value = TrackingStatus("Location sharing ended (${session.state}).")
                 } catch (error: TrackingHttpError) {
-                    if (error.status in listOf(400, 401, 409, 410)) store.remove(session.reader) else retry = true
+                    if (error.status in listOf(400, 401, 409, 410)) {
+                        store.remove(session.reader)
+                        TrackingRuntime.pendingEnds.complete(session.reader)
+                    } else retry = true
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { retry = true }
             }

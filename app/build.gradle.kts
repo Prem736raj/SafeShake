@@ -3,6 +3,7 @@ import java.net.URI
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 val uploadStore = providers.environmentVariable("SAFESHAKE_UPLOAD_STORE").orNull
@@ -14,8 +15,8 @@ require(signingValues.all { it.isNullOrBlank() } || signingValues.all { !it.isNu
     "Set all four SAFESHAKE_UPLOAD_* signing environment variables, or leave all unset for unsigned builds."
 }
 val hasUploadSigning = signingValues.all { !it.isNullOrBlank() }
-val publisherName = providers.gradleProperty("safeShakePublisher").getOrElse("")
-val supportEmail = providers.gradleProperty("safeShakeSupportEmail").getOrElse("")
+val publisherName = providers.gradleProperty("safeShakePublisher").getOrElse("realbon labs")
+val supportEmail = providers.gradleProperty("safeShakeSupportEmail").getOrElse("realbonlabs@gmail.com")
 val privacyUrl = providers.gradleProperty("safeShakePrivacyUrl").getOrElse("")
 fun configString(value: String) = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r") + "\""
 
@@ -27,8 +28,8 @@ android {
         applicationId = "com.premraj.safeshake"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.6.0"
+        versionCode = 14
+        versionName = "0.12.1"
         buildConfigField("String", "PUBLISHER_NAME", configString(publisherName))
         buildConfigField("String", "SUPPORT_EMAIL", configString(supportEmail))
         buildConfigField("String", "PRIVACY_URL", configString(privacyUrl))
@@ -70,10 +71,6 @@ android {
         buildConfig = true
     }
 
-    composeOptions {
-        kotlinCompilerExtensionVersion = "1.5.14"
-    }
-
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -86,7 +83,20 @@ android {
     }
 }
 
+val verifyPrivacyPolicySync = tasks.register("verifyPrivacyPolicySync") {
+    group = "verification"
+    description = "Keep the published policy draft synchronized with the canonical bundled policy."
+    doLast {
+        val bundled = rootProject.file("app/src/main/assets/privacy_policy.txt").readText().replace("\r\n", "\n").trim()
+        val publication = rootProject.file("play-store/PRIVACY_POLICY.md").readText()
+            .replace("\r\n", "\n").substringAfter("\n---\n\n", "").trim()
+        check(publication == bundled) { "Privacy policies differ. Run python tools/sync-privacy-policy.py." }
+    }
+}
+tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(verifyPrivacyPolicySync) }
+
 tasks.register("verifyPlayRelease") {
+    dependsOn(verifyPrivacyPolicySync)
     group = "verification"
     description = "Require publisher/privacy details and upload signing before producing a Play upload."
     doLast {
@@ -104,23 +114,23 @@ tasks.register("verifyPlayRelease") {
 }
 
 dependencies {
-    implementation(platform("androidx.compose:compose-bom:2024.10.01"))
-    implementation("androidx.activity:activity-compose:1.9.3")
-    implementation("androidx.core:core-ktx:1.15.0")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
+    implementation(platform("androidx.compose:compose-bom:2025.05.01"))
+    implementation("androidx.activity:activity-compose:1.10.1")
+    implementation("androidx.core:core-ktx:1.16.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.1")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.datastore:datastore-preferences:1.1.1")
-    implementation("androidx.work:work-runtime-ktx:2.9.1")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation("androidx.datastore:datastore-preferences:1.1.7")
+    implementation("androidx.work:work-runtime-ktx:2.10.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation("junit:junit:4.13.2")
-    androidTestImplementation("androidx.test.ext:junit:1.2.1")
-    androidTestImplementation("androidx.test:runner:1.6.2")
-    androidTestImplementation("androidx.test:core-ktx:1.6.1")
-    androidTestImplementation("androidx.work:work-testing:2.9.1")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test:core-ktx:1.7.0")
+    androidTestImplementation("androidx.work:work-testing:2.10.1")
 }

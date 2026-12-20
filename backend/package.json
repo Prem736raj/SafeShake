@@ -1,1 +1,19 @@
-{"name":"safeshake-tracking","private":true,"type":"module","scripts":{"dev":"node dev.mjs","test":"node --test test/*.test.mjs"},"engines":{"node":">=24"},"devDependencies":{"wrangler":"4.148.0"},"overrides":{"sharp":"0.35.5"}}
+{
+  "name": "safeshake-tracking",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node dev.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:http": "node test/http-smoke.mjs"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "wrangler": "4.172.1"
+  },
+  "dependencies": {
+    "web-push": "4.0.0"
+  }
+}

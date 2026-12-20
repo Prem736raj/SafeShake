@@ -8,6 +8,9 @@
     {"name":"READ_LIMIT","namespace_id":"1002","simple":{"limit":120,"period":60}}
   ],
   "triggers": {"crons":["*/15 * * * *"]},
-  "observability": {"enabled":false},
+  "observability": {
+    "enabled": true,
+    "logs": {"enabled":true,"invocation_logs":false}
+  },
   "r2_buckets": [{"binding":"AUDIO","bucket_name":"safeshake-emergency-audio"}]
 }

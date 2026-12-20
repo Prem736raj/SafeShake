@@ -24,13 +24,15 @@ class RecordingBackupWorker(context: Context, params: WorkerParameters) : Corout
                 catch (_: Exception) { retry = true }
             }
             for (item in vault.list().filter { it.backupState == "pending" }) {
-                if (!SettingsRepository(applicationContext).settings.first().recordingBackupEnabled) { vault.markBackup(item.id, "cancelled"); continue }
                 val session = item.backup ?: continue
+                val settings = SettingsRepository(applicationContext).settings.first()
+                if (!settings.recordingBackupEnabled || settings.trackingEndpoint != session.endpoint) { vault.markBackup(item.id, "cancelled"); continue }
                 if (session.expiresAt <= now) { vault.markBackup(item.id, "expired"); continue }
                 try {
                     val audio = vault.read(item.id).second
                     TrackingApi().create(session)
-                    if (!SettingsRepository(applicationContext).settings.first().recordingBackupEnabled) { vault.markBackup(item.id, "cancelled"); continue }
+                    val current = SettingsRepository(applicationContext).settings.first()
+                    if (!current.recordingBackupEnabled || current.trackingEndpoint != session.endpoint) { vault.markBackup(item.id, "cancelled"); continue }
                     if (vault.list().none { it.id == item.id && it.backupState == "pending" }) continue
                     RecordingBackupApi().upload(item, audio)
                     vault.markBackup(item.id, "uploaded")

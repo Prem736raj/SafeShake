@@ -1,3 +1,5 @@
+> Historical design/validation record. For the current implementation and evidence, see [README.md](README.md) and [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
+
 # Android Personal Safety App — Product & Engineering Plan
 
 Status: **Phases 0–5 implemented locally. Phase 6 adds local reliability improvements, privacy/release documentation and APK/AAB preparation. Public hosting, physical-device/carrier/battery acceptance, signing and Play review gates remain open.**

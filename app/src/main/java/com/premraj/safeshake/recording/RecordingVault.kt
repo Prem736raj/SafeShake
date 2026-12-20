@@ -17,7 +17,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 data class SavedRecording(val id: String, val createdAt: Long, val durationMs: Long, val bytes: Int,
     val backup: TrackingSession? = null, val backupState: String = "local")
-data class RecordingStatus(val message: String = "", val active: Boolean = false, val startedAt: Long = 0, val ready: Boolean = false)
+data class RecordingStatus(val message: String = "", val active: Boolean = false, val ready: Boolean = false)
 object RecordingRuntime {
     private val ownerLock = Any()
     private var owner: String? = null
@@ -110,11 +110,22 @@ class RecordingVault(context: Context) {
             encrypt(target(id, "delete"), metadata(saved).toString().toByteArray(Charsets.UTF_8))
         }
         require(target(id, "ssa").delete()) { "Recording could not be deleted" }
-        File(cache, "$id.m4a").delete(); RecordingRuntime.revision.update { it + 1 }
+        cache.listFiles().orEmpty().filter { it.name.startsWith("$id-") && it.extension == "m4a" }.forEach { it.delete() }
+        RecordingRuntime.revision.update { it + 1 }
     }
     fun pendingDeletes(): List<SavedRecording> = synchronized(lock) {
-        root.listFiles().orEmpty().filter { it.extension == "delete" }.map { item(JSONObject(String(decrypt(it), Charsets.UTF_8))) }
+        root.listFiles().orEmpty().filter { it.extension == "delete" }.mapNotNull { file ->
+            runCatching {
+                item(JSONObject(String(decrypt(file), Charsets.UTF_8))).also { require(RecordingPolicy.validId(it.id) && it.id == file.nameWithoutExtension) }
+            }.getOrElse {
+                // Preserve the encrypted request for diagnosis/recovery; one damaged
+                // entry must not prevent other deletions, listing or new capture.
+                file.renameTo(File(root, file.name + ".corrupt"))
+                null
+            }
+        }
     }
+    fun blockedDeletionCount(): Int = synchronized(lock) { root.listFiles().orEmpty().count { it.name.endsWith(".delete.corrupt") } }
     fun completeDelete(id: String) = synchronized(lock) {
         if (target(id, "delete").delete()) RecordingRuntime.revision.update { it + 1 }
         Unit
@@ -124,6 +135,7 @@ class RecordingVault(context: Context) {
         root.listFiles().orEmpty().filter { it.extension == "part" && !RecordingRuntime.activeTemps.contains(it.nameWithoutExtension) }.forEach { it.delete() }
         list().filter { !RecordingPolicy.retained(it.createdAt, now) }.forEach { delete(it.id) }
         pendingDeletes().filter { (it.backup?.expiresAt ?: 0) <= now }.forEach { completeDelete(it.id) }
+        root.listFiles().orEmpty().filter { it.name.endsWith(".delete.corrupt") && now - it.lastModified() >= RecordingPolicy.RETENTION_MS }.forEach { it.delete() }
     }
     companion object { private val lock = Any(); private const val ALIAS = "safeshake_audio_v1"; private val MAGIC = byteArrayOf(83, 83, 65, 49) }
 }

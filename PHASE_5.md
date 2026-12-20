@@ -1,3 +1,5 @@
+> Historical design/validation record. For the current implementation and evidence, see [README.md](README.md) and [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
+
 # Phase 5 — opt-in SOS audio
 
 Implemented locally on 8 October 2026. Android version **0.5.0**, versionCode **5**, minSdk **26**, target/compileSdk **36**. This phase extends Phase 4's expiring guardian link with audio; public hosting and physical-phone acceptance remain separate release work.

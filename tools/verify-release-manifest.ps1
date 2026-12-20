@@ -11,7 +11,7 @@ if ($application.GetAttribute('allowBackup', $androidNs) -ne 'false') { throw 'A
 if ($application.GetAttribute('usesCleartextTraffic', $androidNs) -ne 'false') { throw 'Release must block cleartext traffic.' }
 if ($application.GetAttribute('networkSecurityConfig', $androidNs)) { throw 'Unexpected release network configuration; debug loopback rules must not ship.' }
 if ([int]$manifest.manifest.'uses-sdk'.GetAttribute('targetSdkVersion', $androidNs) -lt 36) { throw 'Target SDK must be at least 36.' }
-$allowed = @('FOREGROUND_SERVICE','FOREGROUND_SERVICE_SPECIAL_USE','FOREGROUND_SERVICE_LOCATION','FOREGROUND_SERVICE_MICROPHONE','POST_NOTIFICATIONS','VIBRATE','ACCESS_COARSE_LOCATION','ACCESS_FINE_LOCATION','SEND_SMS','INTERNET','RECORD_AUDIO','ACCESS_NETWORK_STATE','WAKE_LOCK','RECEIVE_BOOT_COMPLETED') | ForEach-Object { "android.permission.$_" }
+$allowed = @('FOREGROUND_SERVICE','FOREGROUND_SERVICE_SPECIAL_USE','FOREGROUND_SERVICE_LOCATION','FOREGROUND_SERVICE_MICROPHONE','FOREGROUND_SERVICE_CAMERA','POST_NOTIFICATIONS','VIBRATE','ACCESS_COARSE_LOCATION','ACCESS_FINE_LOCATION','SEND_SMS','INTERNET','RECORD_AUDIO','ACCESS_NETWORK_STATE','WAKE_LOCK','RECEIVE_BOOT_COMPLETED','CAMERA','CALL_PHONE','MODIFY_AUDIO_SETTINGS','ACCESS_NOTIFICATION_POLICY') | ForEach-Object { "android.permission.$_" }
 # WorkManager contributes network, wake/boot permissions and components for authorized retry work.
 $ownDynamicPermission = 'com.premraj.safeshake.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'
 foreach ($permission in $manifest.manifest.'uses-permission') {
@@ -20,5 +20,5 @@ foreach ($permission in $manifest.manifest.'uses-permission') {
 }
 $monitor = $application.service | Where-Object { $_.GetAttribute('name', $androidNs) -eq 'com.premraj.safeshake.service.SafetyMonitoringService' }
 if (!$monitor -or $monitor.GetAttribute('exported', $androidNs) -ne 'false') { throw 'Safety service must be internal.' }
-if ($monitor.GetAttribute('foregroundServiceType', $androidNs) -ne 'specialUse|location|microphone') { throw 'Review the safety service type declaration.' }
+if ($monitor.GetAttribute('foregroundServiceType', $androidNs) -ne 'specialUse|location|microphone|camera') { throw 'Review the safety service type declaration.' }
 Write-Output 'Release manifest verified: target SDK, private safety service, permission allowlist, disabled backup and blocked cleartext.'

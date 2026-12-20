@@ -1,5 +1,5 @@
 export const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SafeShake emergency</title><link rel="stylesheet" href="/tracking.css"><script defer src="/tracking.js"></script></head><body><main><p class="brand">SafeShake</p><h1>Emergency location</h1><p id="status" role="status" aria-live="polite">Connecting…</p><section id="location" hidden><h2>Latest reported position</h2><p id="coordinates"></p><p id="time"></p><p id="accuracy"></p><a id="maps" target="_blank" rel="noopener noreferrer">Open in Google Maps</a></section><p id="acknowledged"></p><button id="ack" disabled>I saw this alert</button><p id="expiry"></p><p class="note">Anyone with this private link can view and acknowledge this alert. An acknowledgement does not confirm that help is coming. Contact the person directly or local emergency services when needed.</p></main></body></html>`;
-export const pageStyle = `:root{font:18px/1.6 system-ui,sans-serif;color:#153e3b;background:#edf5f2}body{margin:0}main{max-width:560px;margin:5vh auto;padding:28px}h1{font-size:2rem;line-height:1.2}h2{font-size:1.15rem}.brand{font-weight:700;color:#00685b}section{background:white;border-radius:18px;padding:22px;margin:24px 0}button,a{display:inline-block;font:inherit;border-radius:10px;padding:12px 18px;background:#00685b;color:white;border:0;text-decoration:none;cursor:pointer}button:disabled{background:#586d69;cursor:default}.note{font-size:.9rem}#status{font-weight:600}*[hidden]{display:none}`;
+export const pageStyle = `:root{font:18px/1.6 system-ui,sans-serif;color:#153e3b;background:#edf5f2}body{margin:0}main{max-width:560px;margin:5vh auto;padding:28px}h1{font-size:2rem;line-height:1.2}h2{font-size:1.15rem}.brand{font-weight:700;color:#00685b}section{background:white;border-radius:18px;padding:22px;margin:24px 0}button,a{display:inline-block;font:inherit;border-radius:10px;padding:12px 18px;background:#00685b;color:white;border:0;text-decoration:none;cursor:pointer}button:disabled{background:#586d69;cursor:default}.note{font-size:.9rem}#status{font-weight:600}.emergency-photo{display:block;width:100%;height:auto;border-radius:10px}*[hidden]{display:none}`;
 export const pageScript = `
 const token=location.hash.slice(1);
 const el=id=>document.getElementById(id); let ended=false, deadline=0, busy=false;
@@ -11,7 +11,9 @@ async function poll(){
   if(ended)return;
   if(response.status===410){hide();ended=true;el('status').textContent='This emergency link has expired.';return;}
   if(response.status===401){hide();el('status').textContent='This link is not available yet, invalid, or expired. It may activate when the sender reconnects. Check with the sender directly. Retrying…';return;}
-  if(!response.ok)throw Error('connection');const data=await response.json(); deadline=data.expiresAt;
+  if(!response.ok)throw Error('connection');const data=await response.json();
+  if(ended || (deadline && Date.now()>=deadline) || Date.now()>=data.expiresAt){hide();ended=true;el('status').textContent='This emergency link has expired.';return;}
+  deadline=deadline?Math.min(deadline,data.expiresAt):data.expiresAt;
   el('expiry').textContent='Link expires '+new Date(deadline).toLocaleString()+'.';
   el('acknowledged').textContent=data.acknowledgedAt?'A link holder acknowledged this alert at '+new Date(data.acknowledgedAt).toLocaleTimeString()+'.':'';
   el('ack').disabled=!!data.acknowledgedAt || data.state!=='active';

@@ -20,4 +20,8 @@ backend/node_modules/
 *.jks
 *.keystore
 .env
+whatsapp-relay/node_modules/
+whatsapp-relay/.data/
+whatsapp-relay/.npm-cache/
+whatsapp-relay/.env
 

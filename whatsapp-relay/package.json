@@ -1,0 +1,18 @@
+{
+  "name": "safeshake-whatsapp-relay",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": { "start": "node server.mjs", "link": "node server.mjs --link-only", "test": "node --test test/*.test.mjs" },
+  "dependencies": { "qrcode": "1.5.4", "whatsapp-web.js": "1.34.8" },
+  "overrides": {
+    "whatsapp-web.js": {
+      "puppeteer": "npm:puppeteer-core@26.1.0",
+      "archiver": "8.0.0",
+      "unzipper": "0.12.5"
+    },
+    "basic-ftp": "6.2.6",
+    "minimatch": "11.0.19",
+    "zod": "4.6.7"
+  }
+}

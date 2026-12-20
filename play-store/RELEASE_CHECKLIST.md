@@ -1,13 +1,13 @@
 # SafeShake release checklist
 
-Status: **Local Phase 6 preparation; no Play upload, production access or public backend deployment performed.** Version 0.6.0 / code 6, package `com.premraj.safeshake`, minSdk 26, targetSdk 36. Confirm the package and final brand before the first Play upload; changing a published application ID creates a different app.
+Status: **Version 0.8.0 / code 8 implementation under verification; no Play upload or production acceptance claimed.** Package `com.premraj.safeshake`, minSdk 26, targetSdk 36. Current evidence: [implementation status](../IMPLEMENTATION_STATUS.md). Confirm the package and final brand before the first Play upload; changing a published application ID creates a different app.
 
 ## Required owner details
 
 | Item | Current state |
 |---|---|
-| Publisher / Play developer identity | Pending user details |
-| Support and privacy contact | Pending user details |
+| Publisher / Play developer identity | realbon labs (owner supplied; Console identity verification remains external) |
+| Support and privacy contact | realbonlabs@gmail.com |
 | Public HTTPS privacy-policy URL | Pending; bundled policy is a development draft |
 | Public HTTPS tracking/audio server | Pending account resources and deployment; see PHASE_4.md / PHASE_5.md |
 | Actual provider retention / hosting region | Pending operator configuration and review |
@@ -33,8 +33,8 @@ Use a secure local environment or secret manager. Do not put passwords in source
 Set these non-secret properties in local user Gradle properties (`~/.gradle/gradle.properties`) or your controlled CI configuration:
 
 ```properties
-safeShakePublisher=YOUR_REAL_PUBLISHER_NAME
-safeShakeSupportEmail=YOUR_REAL_SUPPORT_EMAIL
+safeShakePublisher=realbon labs
+safeShakeSupportEmail=realbonlabs@gmail.com
 safeShakePrivacyUrl=https://YOUR_REAL_PUBLIC_POLICY_URL
 ```
 
@@ -43,10 +43,9 @@ These values appear in the app's policy screen. The `verifyPlayRelease` task rej
 From the project root:
 
 ```powershell
-# Local verification without a production key:
-.\gradlew.bat --no-daemon --max-workers=2 testDebugUnitTest lintDebug assembleDebug assembleRelease bundleRelease
-.\tools\verify-release-manifest.ps1
-# Once signing, publisher details and policy are finalized:
+# Current source-only verification (no APK):
+.\gradlew.bat --no-daemon --max-workers=2 testDebugUnitTest lintDebug compileDebugAndroidTestKotlin
+# Only after packaging is authorized, signing/details/policy are finalized:
 .\tools\build-play-release.ps1
 ```
 
@@ -59,7 +58,8 @@ The guarded script checks configuration, runs unit tests/release lint and builds
 - Supply the final title, support contact, category, countries, audience and truthful content-rating answers. Decide whether this version targets children; do not claim a Families designation without the required review.
 - Upload the signed AAB into **internal testing** first, with the working HTTPS server available to reviewers/testers.
 - Declare `SEND_SMS` under physical safety/emergency alerts, with the demo and explanation in PERMISSION_DECLARATIONS.md. Approval is required; remove the permission/automatic SMS feature and update disclosures if that exception is rejected.
-- Declare foreground service use: specialUse shake monitoring, location for opt-in SOS and microphone for opt-in recording. Explain visible arming and idle preparation versus actual capture. This app requests no `ACCESS_BACKGROUND_LOCATION` and no full-screen-intent permission; do not submit a declaration claiming those permissions are present.
+- Declare foreground service use: specialUse shake monitoring, location for opt-in SOS, microphone for opt-in recording and camera for opt-in one-shot SOS images. Explain visible arming/preparation versus capture. No `ACCESS_BACKGROUND_LOCATION` or full-screen-intent permission is requested.
+- If shipping the optional Business WhatsApp feature, configure the actual sender, approved text/image templates, server-only token, fixed agreed recipient allowlist and origin-bound phone gateway key. Verify live location/photo receipt with agreed recipients, provider retention/fees and current policy disclosures. Capability readiness is not delivery proof.
 - Complete DATA_SAFETY.md using the final release, all distributed variants, actual backend/provider practices and Play's current form. The draft is a mapping, not a submitted declaration.
 - Add the public privacy URL, store icon, feature graphic and actual app screenshots. SVG sources and PNG exports are in `play-store/assets`; final screenshots must reflect the shipping build and avoid real contacts, locations or private tokens.
 - Complete app-access instructions using a working test server and test numbers. No app login is required; ensure reviewers can exercise the disclosed features. Read PERMISSION_DECLARATIONS.md before filming.

@@ -1,3 +1,5 @@
+> Historical design/validation record. For the current implementation and evidence, see [README.md](README.md) and [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
+
 # Phase 6 — reliability and Play release preparation
 
 Version **0.6.0 / code 6**, prepared locally on 8 October 2026. **Production release gates remain open:** no physical-device/carrier acceptance, real battery profile, signing key, public privacy URL/backend or Play declaration approval has been supplied. This phase builds and verifies the local hardening and release pack; it does not publish the app.
